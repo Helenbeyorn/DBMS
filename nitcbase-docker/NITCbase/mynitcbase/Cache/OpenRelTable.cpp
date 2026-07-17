@@ -459,41 +459,46 @@ int OpenRelTable::openRel(char relName[ATTR_SIZE]) {
   	return relId;
 }
 
-int OpenRelTable::closeRel(int relId) {
-
+int OpenRelTable::closeRel(int relId)
+{
     if (relId == RELCAT_RELID || relId == ATTRCAT_RELID)
         return E_NOTPERMITTED;
 
     if (relId < 0 || relId >= MAX_OPEN)
         return E_OUTOFBOUND;
 
-    if (tableMetaInfo[relId].free)
+    if (tableMetaInfo[relId].free == true)
         return E_RELNOTOPEN;
 
-    // Write back relation catalog if dirty
-    if (RelCacheTable::relCache[relId]->dirty) {
+    if (RelCacheTable::relCache[relId]->dirty == true)
+    {
+        Attribute record[RELCAT_NO_ATTRS];
+        RelCatEntry relCatEntry;
+        RelCacheTable::getRelCatEntry(relId, &relCatEntry);
+        RelCacheTable::relCatEntryToRecord(&relCatEntry, record);
+        RecId recId = RelCacheTable::relCache[relId]->recId;
 
-        Attribute relCatRecord[RELCAT_NO_ATTRS];
-        RelCacheTable::relCatEntryToRecord(
-            &RelCacheTable::relCache[relId]->relCatEntry,
-            relCatRecord
-        );
-
-        RecId rid = RelCacheTable::relCache[relId]->recId;
-        RecBuffer relCatBlock(rid.block);
-        relCatBlock.setRecord(relCatRecord, rid.slot);
+        RecBuffer relCatBlock(recId.block);
+        relCatBlock.setRecord(record, recId.slot);
     }
-
-    // Free relation cache
     free(RelCacheTable::relCache[relId]);
     RelCacheTable::relCache[relId] = nullptr;
 
-    // Free attribute cache safely
-    AttrCacheEntry *curr = AttrCacheTable::attrCache[relId];
-    while (curr) {
-        AttrCacheEntry *next = curr->next;
-        free(curr);
-        curr = next;
+    AttrCacheEntry *listHead = AttrCacheTable::attrCache[relId];
+    while (listHead != nullptr)
+    {
+        if (listHead->dirty == true)
+        {
+            Attribute record[ATTRCAT_NO_ATTRS];
+            AttrCacheTable::attrCatEntryToRecord(&(listHead->attrCatEntry), record);
+            RecId recId = listHead->recId;
+
+            RecBuffer attrCatBlock(recId.block);
+            attrCatBlock.setRecord(record, recId.slot);
+        }
+        AttrCacheEntry *entry = listHead;
+        listHead = listHead->next;
+        free(entry);
     }
     AttrCacheTable::attrCache[relId] = nullptr;
 
@@ -501,7 +506,6 @@ int OpenRelTable::closeRel(int relId) {
 
     return SUCCESS;
 }
-
 
 
 OpenRelTable::~OpenRelTable() {

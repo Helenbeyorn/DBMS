@@ -1,6 +1,9 @@
 #include "BlockAccess.h"
-#include <cstdlib>
+
 #include <cstring>
+#include <iostream>
+#include <stdio.h>
+#include <stdlib.h>
 
 RecId BlockAccess::linearSearch(int relId, char attrName[ATTR_SIZE], union Attribute attrVal, int op) {
     
@@ -100,11 +103,6 @@ RecId BlockAccess::linearSearch(int relId, char attrName[ATTR_SIZE], union Attri
     // no record in the relation with Id relid satisfies the given condition
     return RecId{-1, -1};
 }
-
-
-
-
-
 int BlockAccess::renameRelation(char oldName[ATTR_SIZE],char newName[ATTR_SIZE]) {
 
     /* reset the searchIndex of the relation catalog */
@@ -257,11 +255,6 @@ int BlockAccess::renameAttribute(char relName[ATTR_SIZE],char oldName[ATTR_SIZE]
 
     return SUCCESS;
 }
-
-
-
-
-
 int BlockAccess::insert(int relId, Attribute *record) {
 
     RelCatEntry relCat;
@@ -269,6 +262,7 @@ int BlockAccess::insert(int relId, Attribute *record) {
 
     int blockNum = relCat.firstBlk;
     int prevBlock = -1;
+    int numOfAttributes=relCat.numAttrs;
     RecId rid = {-1, -1};
 
     // Search for free slot
@@ -353,68 +347,67 @@ int BlockAccess::insert(int relId, Attribute *record) {
 
     relCat.numRecs++;
     RelCacheTable::setRelCatEntry(relId, &relCat);
+    /* B+ Tree Insertions */
+// (the following section is only relevant once indexing has been implemented)
 
-    return SUCCESS;
+   int flag = SUCCESS;
+
+// Iterate over all attributes
+   for (int attrOffset = 0; attrOffset < numOfAttributes; attrOffset++) {
+
+    // get attribute catalog entry
+    AttrCatEntry attrCatEntry;
+    int ret = AttrCacheTable::getAttrCatEntry(relId, attrOffset, &attrCatEntry);
+
+    if (ret != SUCCESS) {
+        return ret;
+    }
+
+    // check if index exists
+    if (attrCatEntry.rootBlock != -1) {
+
+        // insert into B+ tree
+        int retVal = BPlusTree::bPlusInsert(relId,
+                                            attrCatEntry.attrName,
+                                            record[attrOffset],
+                                            rid);
+
+        if (retVal == E_DISKFULL) {
+            // index for this attribute has been destroyed
+            flag = E_INDEX_BLOCKS_RELEASED;
+        }
+    }
+   }
+
+    return flag;
 }
-
-
-int BlockAccess::search(int relId, Attribute *record, char attrName[ATTR_SIZE], Attribute attrVal, int op) {
-
-    // Declare a variable called recid to store the searched record
+int BlockAccess::search(int relId, Attribute *record, char attrName[ATTR_SIZE], Attribute attrVal, int op)
+{
     RecId recId;
 
-    /* get the attribute catalog entry from the attribute cache corresponding
-    to the relation with Id=relid and with attribute_name=attrName  */
-    AttrCatEntry attrEntry;
-    int ret = AttrCacheTable::getAttrCatEntry(relId, attrName, &attrEntry);
-    // if this call returns an error, return the appropriate error code
-
+    AttrCatEntry attrCatEntry;
+    int ret = AttrCacheTable::getAttrCatEntry(relId, attrName, &attrCatEntry);
     if (ret != SUCCESS)
         return ret;
 
-    int rootBlock = attrEntry.rootBlock;
-    // get rootBlock from the attribute catalog entry
+    int rootBlock = attrCatEntry.rootBlock;
     if (rootBlock == -1)
     {
-        /* search for the record id (recid) corresponding to the attribute with
-           attribute name attrName, with value attrVal and satisfying the
-           condition op using linearSearch()
-        */
-
-        // Reset relation search index before linear search
-        RelCacheTable::resetSearchIndex(relId);
-
         recId = BlockAccess::linearSearch(relId, attrName, attrVal, op);
     }
-    else{
-        // (index exists for the attribute)
-
-        /* search for the record id (recid) corresponding to the attribute with
-           attribute name attrName, with value attrVal and satisfying the
-           condition op using BPlusTree::bPlusSearch()
-        */
-
+    else
+    {
         recId = BPlusTree::bPlusSearch(relId, attrName, attrVal, op);
     }
 
-
-    // if there's no record satisfying the given condition (recId = {-1, -1})
-    //     return E_NOTFOUND;
     if (recId.block == -1 && recId.slot == -1)
         return E_NOTFOUND;
 
-    /* Copy the record with record id (recId) to the record buffer (record).
-       For this, instantiate a RecBuffer class object by passing the recId and
-       call the appropriate method to fetch the record
-    */
-    RecBuffer recBuf(recId.block);
-    recBuf.getRecord(record, recId.slot);
+    RecBuffer recBuffer(recId.block);
+    recBuffer.getRecord(record, recId.slot);
 
     return SUCCESS;
 }
-
-
-
 int BlockAccess::deleteRelation(char relName[ATTR_SIZE]) {
     
     if(strcmp(relName, RELCAT_RELNAME) == 0 || strcmp(relName, ATTRCAT_RELNAME) == 0)
@@ -552,6 +545,10 @@ int BlockAccess::deleteRelation(char relName[ATTR_SIZE]) {
             BlockBuffer block(attrCatRecId.block);
             block.releaseBlock();
         }
+        // delete index if it exists
+        if (rootBlock != -1) {
+          BPlusTree::bPlusDestroy(rootBlock);
+        }
 
     
     }
@@ -599,87 +596,58 @@ int BlockAccess::deleteRelation(char relName[ATTR_SIZE]) {
 
     return SUCCESS;
 }
-
-
-
-
-
-/*
-NOTE: the caller is expected to allocate space for the argument `record` based
-      on the size of the relation. This function will only copy the result of
-      the projection onto the array pointed to by the argument.
-*/
 int BlockAccess::project(int relId, Attribute *record) {
-    
+
     RecId prevRecId;
-    /*where the previous call stopped*/
+
+    // get previous search index
     RelCacheTable::getSearchIndex(relId, &prevRecId);
 
     int block, slot;
 
-    // declare block and slot which will be used to store the record id of the
-    // slot we need to check.
-    
-    /* if the current search index record is invalid(i.e. = {-1, -1})
-       (this only happens when the caller reset the search index)
-    */
-    if (prevRecId.block == -1 && prevRecId.slot == -1)
-    {
-        // start from beginning
+    // if search index is invalid → start from beginning
+    if (prevRecId.block == -1 && prevRecId.slot == -1) {
+
         RelCatEntry relCatEntry;
-        /*catalog entry of the block*/
         RelCacheTable::getRelCatEntry(relId, &relCatEntry);
 
         block = relCatEntry.firstBlk;
         slot = 0;
     }
-    else
-    {
-        // continue from previous record
+    else {
         block = prevRecId.block;
         slot = prevRecId.slot + 1;
     }
 
+    while (block != -1) {
 
-    // The following code finds the next record of the relation
-    /* Start from the record id (block, slot) and iterate over the remaining
-       records of the relation */
-    while (block != -1)
-    {
         RecBuffer recBuf(block);
 
-        // get header
         HeadInfo header;
         recBuf.getHeader(&header);
 
-        // get slot map
         unsigned char slotMap[header.numSlots];
         recBuf.getSlotMap(slotMap);
 
-        if(slot >= header.numSlots)
-        {
-            // move to next block
+        if (slot >= header.numSlots) {
+
             block = header.rblock;
             slot = 0;
         }
-        else if (slotMap[slot] == SLOT_UNOCCUPIED)
-        { // (i.e slot-th entry in slotMap contains SLOT_UNOCCUPIED)
+        else if (slotMap[slot] == SLOT_UNOCCUPIED) {
 
-            // skip free slot
             slot++;
         }
         else {
-            // (the next occupied slot / record has been found)
+
             break;
         }
     }
 
-    if (block == -1){
-        // (a record was not found. all records exhausted)
+    if (block == -1) {
         return E_NOTFOUND;
     }
 
-    // declare nextRecId to store the RecId of the record found
     RecId nextRecId{block, slot};
 
     RelCacheTable::setSearchIndex(relId, &nextRecId);

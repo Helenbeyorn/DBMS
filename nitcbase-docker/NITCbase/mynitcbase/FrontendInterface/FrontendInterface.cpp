@@ -446,7 +446,7 @@ int RegexHandler::selectAttrFromJoinHandler() {
                                                       joinAttributeOne, joinAttributeTwo, attrCount,
                                                       attrNames);
   if (ret == SUCCESS) {
-    cout << "Selected successfully into " << targetRelName;
+    cout << "Selected successfully into " << targetRelName << endl;
   }
 
   return ret;
@@ -529,10 +529,8 @@ int getOperator(string opStr) {
 // truncates a given name string to ATTR_NAME sized char array
 void attrToTruncatedArray(string nameString, char *nameArray) {
   string truncated = nameString.substr(0, ATTR_SIZE - 1);
-  
-  strncpy(nameArray, truncated.c_str(), ATTR_SIZE);
-  nameArray[ATTR_SIZE - 1] = '\0';
-  
+  truncated.c_str();
+  strcpy(nameArray, truncated.c_str());
   if (nameString.size() >= ATTR_SIZE) {
     printf("(warning: \'%s\' truncated to \'%s\')\n", nameString.c_str(), nameArray);
   }

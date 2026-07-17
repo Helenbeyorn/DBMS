@@ -96,30 +96,7 @@ int AttrCacheTable::getAttrCatEntry(
 }
 
 
-int RecBuffer::getSlotMap(unsigned char *slotMap) {
-  unsigned char *bufferPtr;
 
-  // get the starting address of the buffer containing the block using loadBlockAndGetBufferPtr().
-  int ret = loadBlockAndGetBufferPtr(&bufferPtr);
-  if (ret != SUCCESS) {
-    return ret;
-  }
-
-  struct HeadInfo head;
-  ret = getHeader(&head);
-  if (ret != SUCCESS) {
-      return ret;
-  }
-
-  int slotCount =head.numSlots;
-
-  // get a pointer to the beginning of the slotmap in memory by offsetting HEADER_SIZE
-  unsigned char *slotMapInBuffer = bufferPtr + HEADER_SIZE;
-
-  memcpy(slotMap, slotMapInBuffer, slotCount * sizeof(unsigned char));
-
-  return SUCCESS;
-}
 
 
 
@@ -276,4 +253,60 @@ int AttrCacheTable::resetSearchIndex(int relId,int attrOffset)
 
     // call setSearchIndex and return its value
     return AttrCacheTable::setSearchIndex(relId, attrOffset, &idx);
+}
+
+
+int AttrCacheTable::setAttrCatEntry(int relId, char attrName[ATTR_SIZE], AttrCatEntry *attrCatBuf)
+{
+    if (relId < 0 || relId >= MAX_OPEN)
+        return E_OUTOFBOUND;
+
+    if (attrCache[relId] == nullptr)
+        return E_RELNOTOPEN;
+
+    for (AttrCacheEntry *entry = attrCache[relId]; entry != nullptr; entry = entry->next)
+    {
+        if (strcmp(attrName, entry->attrCatEntry.attrName) == 0)
+        {
+            entry->attrCatEntry = *attrCatBuf;
+            entry->dirty = true;
+            return SUCCESS;
+        }
+    }
+
+    return E_ATTRNOTEXIST;
+}
+
+int AttrCacheTable::setAttrCatEntry(int relId, int attrOffset, AttrCatEntry *attrCatBuf)
+{
+    if (relId < 0 || relId >= MAX_OPEN)
+        return E_OUTOFBOUND;
+
+    if (attrCache[relId] == nullptr)
+        return E_RELNOTOPEN;
+
+    for (AttrCacheEntry *entry = attrCache[relId]; entry != nullptr; entry = entry->next)
+    {
+        if (entry->attrCatEntry.offset == attrOffset)
+        {
+            entry->attrCatEntry = *attrCatBuf;
+            entry->dirty = true;
+            return SUCCESS;
+        }
+    }
+
+    return E_ATTRNOTEXIST;
+}
+
+
+
+
+void AttrCacheTable::attrCatEntryToRecord(AttrCatEntry *attrCatEntry, union Attribute record[ATTRCAT_NO_ATTRS])
+{
+    strcpy(record[ATTRCAT_REL_NAME_INDEX].sVal, attrCatEntry->relName);
+    strcpy(record[ATTRCAT_ATTR_NAME_INDEX].sVal, attrCatEntry->attrName);
+    record[ATTRCAT_ATTR_TYPE_INDEX].nVal = (double)attrCatEntry->attrType;
+    record[ATTRCAT_PRIMARY_FLAG_INDEX].nVal = (double)attrCatEntry->primaryFlag;
+    record[ATTRCAT_ROOT_BLOCK_INDEX].nVal = (double)attrCatEntry->rootBlock;
+    record[ATTRCAT_OFFSET_INDEX].nVal = (double)attrCatEntry->offset;
 }

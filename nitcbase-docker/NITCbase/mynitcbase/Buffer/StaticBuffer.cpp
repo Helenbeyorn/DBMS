@@ -166,14 +166,13 @@ int StaticBuffer::setDirtyBit(int blockNum){
 
     return SUCCESS;
 }
+int StaticBuffer::getStaticBlockType(int blockNum) {
 
-
-int StaticBuffer::getStaticBlockType(int blockNum)
-{
-    // Step 1: check bounds
-    if (blockNum <= 0 || blockNum >= DISK_BLOCKS)
+    // Step 1: Validate block number
+    if (blockNum <= 0 || blockNum >= DISK_BLOCKS) {
         return E_OUTOFBOUND;
+    }
 
-    // Step 2: return block type
+    // Step 2: Return block type from allocation map
     return (int) blockAllocMap[blockNum];
 }
